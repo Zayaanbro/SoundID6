@@ -1,0 +1,75 @@
+name: Build SoundID APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract and normalize project ZIP
+        run: |
+          set -e
+          if [ -f "SoundID_Android.zip" ]; then
+            echo "Extracting SoundID_Android.zip..."
+            unzip -o SoundID_Android.zip
+          fi
+          if [ ! -f "settings.gradle.kts" ] && [ ! -f "settings.gradle" ]; then
+            NESTED_DIR=$(find . -maxdepth 3 \( -name "settings.gradle.kts" -o -name "settings.gradle" \) | head -n 1 | xargs -r dirname)
+            if [ -n "$NESTED_DIR" ] && [ "$NESTED_DIR" != "." ]; then
+              cp -rn "$NESTED_DIR"/* . 2>/dev/null || true
+            fi
+          fi
+          ls -la
+          test -f settings.gradle.kts -o -f settings.gradle
+
+      - name: Ensure gradle.properties has AndroidX flags
+        run: |
+          set -e
+          touch gradle.properties
+          grep -q "android.useAndroidX=true" gradle.properties || echo "android.useAndroidX=true" >> gradle.properties
+          grep -q "android.enableJetifier=true" gradle.properties || echo "android.enableJetifier=true" >> gradle.properties
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.5'
+
+      - name: Build Debug APK
+        run: |
+          set -o pipefail
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleDebug --stacktrace --rerun-tasks
+          else
+            gradle assembleDebug --stacktrace --rerun-tasks
+          fi
+
+      - name: Verify APK output
+        run: |
+          set -e
+          APK_PATH=$(find . -path "*/build/outputs/apk/debug/app-debug.apk" | head -n 1)
+          echo "Found APK: $APK_PATH"
+          test -n "$APK_PATH"
+          ls -lh "$APK_PATH"
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SoundID-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
